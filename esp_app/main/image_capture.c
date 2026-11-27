@@ -56,11 +56,17 @@ esp_err_t image_capture_tune_exposure(void) {
     }
 
     ESP_LOGI(TAG, "Tuning sensor exposure settings...");
-    s->set_ae_level(s, 2); 
-    s->set_brightness(s, 1);
-    s->set_gainceiling(s, GAINCEILING_64X); 
-    s->set_exposure_ctrl(s, 1); 
-    s->set_gain_ctrl(s, 1);     
+    /* Neutral exposure compensation — the previous +2 EV washed the image out. */
+    s->set_ae_level(s, 0);
+    /* Neutral brightness — +1 pushed highlights to white. */
+    s->set_brightness(s, 0);
+    /* Default gain ceiling — 64x amplified noise and overexposed the frame. */
+    s->set_gainceiling(s, GAINCEILING_2X);
+    /* Auto exposure + auto gain: let the sensor meter the flash-lit scene. */
+    s->set_exposure_ctrl(s, 1);
+    s->set_gain_ctrl(s, 1);
+    /* Auto white balance: correct color under the white flash LED. */
+    s->set_awb_gain(s, 1);
 
     return ESP_OK;
 }

@@ -90,3 +90,16 @@ CONFIG_LOG_MAXIMUM_LEVEL_DEBUG=y
 # from firing during normal streaming.  The interrupt WDT is left at its
 # default (shorter) window to still catch hard hangs.
 CONFIG_ESP_TASK_WDT_TIMEOUT_S=10
+
+# ── Compiler optimization ─────────────────────────────────────────────────────
+# Size optimization (-Os).  The full app (WiFi + TLS + HTTP + camera + JPEG)
+# exceeds the default 1 MB factory partition at the IDF default -Og; -Os keeps
+# the image under 1 MB so the default SINGLE_APP partition table is retained.
+CONFIG_COMPILER_OPTIMIZATION_SIZE=y
+
+# ── Partition table ───────────────────────────────────────────────────────────
+# The app (WiFi + TLS + HTTP server/client + camera + JPEG) is ~1.08 MB at -Os
+# and ~1.19 MB at -Og — larger than the default 1 MB SINGLE_APP factory
+# partition.  Use SINGLE_APP_LARGE (1.5 MB factory).  Fits the configured
+# 2 MB flash (1.56 MB used, ~0.5 MB free).
+CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
