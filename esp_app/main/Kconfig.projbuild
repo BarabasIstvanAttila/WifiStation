@@ -403,6 +403,29 @@ menu "Camera Web Server Configuration"
                 Default is 60 (once per minute).  The device enters deep sleep
                 for this duration and then performs a full reboot/upload cycle.
 
+        config APP_BENCH_SERVER_MODE
+            bool "Enable bench server mode (serve HTTP, never sleep)"
+            default n
+            help
+                Development-only mode for verifying image quality on the
+                bench.  After camera and WiFi init the firmware starts the
+                HTTP server with three routes and never enters deep sleep:
+
+                    GET /capture  — single JPEG (flash-filled capture)
+                    GET /stream   — MJPEG stream
+                    GET /status   — JSON health/counter snapshot
+
+                SNTP, the upload scheduler and the upload itself are all
+                bypassed.  WiFi power save is disabled for low latency.
+                The device IP is printed on the serial monitor
+                ("Network ready — IP: ...") after connecting.
+
+                Intended workflow (from the consuming repo root):
+                    bash scripts/capture-check.sh <device-ip> "WIFI 123"
+
+                NEVER enable in production firmware: the device never
+                sleeps and the battery will drain in hours.
+
     endmenu  # Test Mode
 
 endmenu  # Camera Web Server Configuration

@@ -33,6 +33,7 @@
 #include "ntp_sync.h"
 #include "image_uploader.h"
 #include "upload_scheduler.h"
+#include "http_server.h"
 
 #include <string.h>
 #include <inttypes.h>
@@ -40,6 +41,8 @@
 #include "esp_pm.h"
 #include "esp_wifi.h"
 #include "nvs_flash.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 static const char *TAG = "app_main";
 
@@ -151,6 +154,18 @@ void app_main(void)
     ESP_LOGW(TAG, "╚══════════════════════════════════════╝");
 #endif
 
+/*
+ * Bench server mode banner — same impossible-to-miss convention as the
+ * test upload banner.  Compiles away completely in production builds.
+ */
+#ifdef CONFIG_APP_BENCH_SERVER_MODE
+    ESP_LOGW(TAG, "╔══════════════════════════════════════╗");
+    ESP_LOGW(TAG, "║  *** BENCH SERVER MODE ENABLED ***   ║");
+    ESP_LOGW(TAG, "║  Device stays awake, serves HTTP.    ║");
+    ESP_LOGW(TAG, "║  NEVER ship this build.              ║");
+    ESP_LOGW(TAG, "╚══════════════════════════════════════╝");
+#endif
+
     /* ── 1. Power management ─────────────────────────────────────────────── */
 #ifdef CONFIG_PM_ENABLE
     {
@@ -186,10 +201,47 @@ void app_main(void)
 
     bool wifi_ok = (wifi_manager_init(&wifi_cfg) == ESP_OK);
     if (wifi_ok) {
+#ifdef CONFIG_APP_BENCH_SERVER_MODE
+        /* Bench mode: latency over power — disable WiFi power save so HTTP
+         * requests are served without beacon-interval stalls. */
+        ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));
+#else
         ESP_ERROR_CHECK(esp_wifi_set_ps(APP_WIFI_PS_MODE));
+#endif
     } else {
         ESP_LOGE(TAG, "WiFi failed — upload skipped this cycle");
     }
+
+#ifdef CONFIG_APP_BENCH_SERVER_MODE
+    /*
+     * BENCH SERVER MODE — development-only verification flow.
+     *
+     * Start the HTTP server with the capture/stream/status routes and
+     * stay awake forever.  No SNTP, no schedule check, no upload, no
+     * teardown, no deep sleep.  The on_wifi_state_change callback has
+     * already printed the device IP on the serial monitor.
+     */
+    if (wifi_ok) {
+        static const http_route_t bench_routes[] = {
+            { .uri = "/capture", .method = HTTP_GET, .handler = http_handler_capture },
+            { .uri = "/stream",  .method = HTTP_GET, .handler = http_handler_stream  },
+            { .uri = "/status",  .method = HTTP_GET, .handler = http_handler_status  },
+        };
+        ESP_ERROR_CHECK(http_server_start(NULL, bench_routes,
+                              sizeof(bench_routes) / sizeof(bench_routes[0])));
+        ESP_LOGW(TAG, "BENCH MODE: fetch http://<device-ip>/capture — never sleeping");
+        for (;;) {
+            vTaskDelay(pdMS_TO_TICKS(60000));   /* yield; never deep sleep */
+        }
+    }
+
+    ESP_LOGE(TAG, "BENCH MODE: WiFi failed — nothing to serve. Idling forever.");
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(60000));
+    }
+    /* unreachable */
+
+#else   /* production / test-upload path */
 
     /* ── 4. SNTP ─────────────────────────────────────────────────────────── */
     bool time_ok = false;
@@ -272,4 +324,6 @@ void app_main(void)
 
 #endif  /* CONFIG_APP_TEST_UPLOAD_MODE */
     /* upload_scheduler_deep_sleep() never returns. */
+
+#endif  /* CONFIG_APP_BENCH_SERVER_MODE */
 }
