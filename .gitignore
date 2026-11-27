@@ -104,3 +104,15 @@ flasher_args.json
 build/.ninja_log
 build/build.ninja
 /build/*
+# OpenCode / harness wiring — local-only, bootstrap-generated
+.agent/
+.qmd/
+*.secrets/
+/memory/
+/.opencode/
+/opencode.json
+/opencode.json.tui-migration.bak
+/tui.json
+/scripts/session-distill.sh
+/scripts/memory-lint.sh
+/scripts/memory-prune.sh
