@@ -168,6 +168,12 @@ void app_main(void)
 
     /* ── 1. Power management ─────────────────────────────────────────────── */
 #ifdef CONFIG_PM_ENABLE
+#ifdef CONFIG_APP_BENCH_SERVER_MODE
+    /* Bench mode: never configure PM — automatic light sleep gates the
+     * camera's XCLK/I2S clock domain and the driver stops producing frames
+     * after the first idle period between HTTP requests. */
+    ESP_LOGW(TAG, "PM: disabled in bench mode (camera needs uninterrupted clocks)");
+#else
     {
         esp_pm_config_t pm_cfg = {
             .max_freq_mhz       = APP_MAX_CPU_FREQ_MHZ,
@@ -177,6 +183,7 @@ void app_main(void)
         ESP_ERROR_CHECK(esp_pm_configure(&pm_cfg));
         ESP_LOGI(TAG, "PM: DFS %d–%d MHz", APP_MIN_CPU_FREQ_MHZ, APP_MAX_CPU_FREQ_MHZ);
     }
+#endif
 #endif
 
     /* ── 2. Camera ───────────────────────────────────────────────────────── */

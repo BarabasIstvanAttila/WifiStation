@@ -24,12 +24,22 @@ static SemaphoreHandle_t s_capture_mutex = NULL;
 /* ── Internal helpers ─────────────────────────────────────────────────────── */
 
 /**
- * @brief Safely clears the camera buffer queue to prevent timeouts.
+ * @brief Drain every queued camera frame so the next fb_get blocks for a
+ *        freshly captured frame.
+ *
+ * Popping the queue head without draining returns an arbitrarily old frame:
+ * with fb_count=2 the GRAB_WHEN_EMPTY driver keeps up to two frames queued,
+ * which may have been captured before the flash turned on or before AE
+ * converged.  Every popped buffer is returned to the driver immediately so
+ * the camera restarts filling it with a new frame.
  */
-static void clear_stale_buffers(void)
+static void drain_frames(void)
 {
-    camera_fb_t *fb = esp_camera_fb_get();
-    if (fb) {
+    while (esp_camera_available_frames()) {
+        camera_fb_t *fb = esp_camera_fb_get();
+        if (!fb) {
+            break;
+        }
         esp_camera_fb_return(fb);
     }
 }
@@ -97,12 +107,16 @@ esp_err_t image_capture_acquire_frame(capture_frame_t *out_frame)
         /* Turn the flash ON continuously */
         camera_hal_set_flash(true);
 
-        /* Discard stale frame to prevent timeout */
-        clear_stale_buffers();
+        /* Drop frames captured before the flash turned on */
+        drain_frames();
 
         /* Continuous Fill Delay: 2.5 seconds to fill room and adjust AE */
         vTaskDelay(pdMS_TO_TICKS(2500)); 
         ESP_LOGD(TAG, "Room filled with light, AE warmup complete");
+
+        /* Drop warmup frames — the next fb_get blocks for a frame captured
+         * with the flash still on and AE fully converged. */
+        drain_frames();
     }
 
     sensor_t *s = camera_hal_get_sensor();
