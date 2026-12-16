@@ -7,7 +7,9 @@
  * Runs from scratch on every timer wake from deep sleep.
  *
  *  0. NVS init         — required by the WiFi driver.
- *  1. Power management — configure DFS before any driver starts.
+ *  1. Power management — PM/DFS intentionally not configured (camera-safe:
+ *                        light sleep gates the camera clocks; deep sleep
+ *                        provides the power saving instead).
  *  2. Camera init      — hardware only, no network needed.
  *  3. WiFi connect     — block until IP obtained or retries exhausted.
  *  4. SNTP sync        — set wall-clock time; skip upload if sync fails.
@@ -175,23 +177,19 @@ void app_main(void)
 #endif
 
     /* ── 1. Power management ─────────────────────────────────────────────── */
+    /*
+     * ESP-IDF power management is intentionally NOT configured, in any mode.
+     *
+     * Automatic light sleep gates the camera's XCLK/I2S clock domain: the
+     * driver then stops producing frames and esp_camera_fb_get() times out.
+     * Bench mode hit this between HTTP requests; test mode hit it during the
+     * WiFi/SNTP idle gap before its very first capture.  Production goes
+     * through the same idle gap before the monthly capture, so it is disabled
+     * there too — deep sleep is the real power saving, and the active window
+     * is only a few seconds.
+     */
 #ifdef CONFIG_PM_ENABLE
-#if defined(CONFIG_APP_BENCH_SERVER_MODE) || defined(CONFIG_APP_TEST_UPLOAD_MODE)
-    /* Development modes: never configure PM — automatic light sleep gates the
-     * camera's XCLK/I2S clock domain and the driver stops producing frames
-     * during idle periods (between HTTP requests, or before capture). */
-    ESP_LOGW(TAG, "PM: disabled in development mode (camera needs uninterrupted clocks)");
-#else
-    {
-        esp_pm_config_t pm_cfg = {
-            .max_freq_mhz       = APP_MAX_CPU_FREQ_MHZ,
-            .min_freq_mhz       = APP_MIN_CPU_FREQ_MHZ,
-            .light_sleep_enable = true,
-        };
-        ESP_ERROR_CHECK(esp_pm_configure(&pm_cfg));
-        ESP_LOGI(TAG, "PM: DFS %d–%d MHz", APP_MIN_CPU_FREQ_MHZ, APP_MAX_CPU_FREQ_MHZ);
-    }
-#endif
+    ESP_LOGW(TAG, "PM: disabled — camera needs uninterrupted clocks (deep sleep handles power)");
 #endif
 
     /* ── 2. Camera ───────────────────────────────────────────────────────── */

@@ -115,7 +115,7 @@ Uploaded photos are stored under the mounted `/data/photos` volume.
 Backend/            Flask upload server (Docker)
 esp_app/
   main/
-    app_main.c      boot orchestration: NVS → PM → camera → WiFi → NTP → upload/sleep
+    app_main.c      boot orchestration: NVS → camera → WiFi → NTP → upload/sleep
     camera_hal.c    board pin maps, camera driver, flash LED
     image_capture.c thread-safe capture with flash fill and AE warmup
     http_server.c   /capture /stream /status route table
@@ -131,9 +131,10 @@ docker-compose.yml  upload server deployment
 
 ## Troubleshooting
 
-- **Captures return HTTP 500 / `Failed to get frame: timeout` after the first
-  request** → light sleep gated the camera clocks. Bench mode disables PM;
-  make sure you flashed the latest build.
+- **Captures return HTTP 500 / `Failed to get frame: timeout`** → ESP-IDF
+  automatic light sleep gated the camera clocks. PM/DFS is intentionally not
+  configured in any mode (bench, test, production); make sure you flashed the
+  latest build.
 - **Image washed out / white** → exposure tuning regressed; expected settings
   are ae_level 0, brightness 0, gain ceiling 2×, AE+AGC+AWB on
   (`image_capture_tune_exposure()`).
