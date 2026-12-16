@@ -1,218 +1,135 @@
 # WifiStation
 
-Ultra-low power camera system that captures photos on the last day of each month and uploads them to a network server. Perfect for time-lapse photography, monitoring, or documentation.
+Ultra-low power ESP32-CAM camera station: captures a flash-lit photo on the
+last day of each month and uploads it to a network server. Ideal for
+time-lapse photography, monitoring and documentation.
 
-## 📋 Table of Contents
+## Features
 
-- [Features](#features)
-- [Hardware Requirements](#hardware-requirements)
-- [Quick Start](#quick-start)
-- [Detailed Setup](#detailed-setup)
-  - [1. Server Setup (Docker)](#1-server-setup-docker)
-  - [2. ESP32 Setup](#2-esp32-setup)
-  - [3. Flashing ESP32](#3-flashing-esp32)
-- [Configuration](#configuration)
-- [Testing](#testing)
-- [Troubleshooting](#troubleshooting)
-- [Power Consumption](#power-consumption)
+- Captures a photo on the last day of each month, uploads over WiFi
+- Deep-sleep design for battery operation (months per charge)
+- Flash LED with 2.5 s continuous fill for dim rooms
+- Auto-exposure / auto-gain / auto-white-balance tuned for flash lighting
+- Test upload mode (uploads every N seconds on the bench)
+- Bench HTTP server mode: `/capture` (JPEG), `/stream` (MJPEG), `/status` (JSON)
+- Docker-based upload server with basic authentication and NTP time sync
 
-## ✨ Features
+## Hardware
 
-- ✅ Captures photo on last day of each month
-- ✅ Automatic WiFi connection and upload
-- ✅ Battery powered with ultra-low power consumption
-- ✅ Flash LED for low-light conditions
-- ✅ Test mode for development
-- ✅ Battery voltage monitoring
-- ✅ Docker-based upload server
-- ✅ Basic authentication
-- ✅ Automatic time synchronization
+Verified bench hardware:
 
-## 🛠 Hardware Requirements
+| Part | Detail |
+|---|---|
+| MCU | ESP32-D0WDQ6 rev 1.1, dual core, 240 MHz (Wi-Fi + BT) |
+| Chip ID | MAC address `8c:4f:00:d0:54:6c` (no separate chip ID on ESP32) |
+| Board | AI-Thinker ESP32-CAM |
+| Camera | OV2640, VGA 640×480 JPEG, quality 12, 2 PSRAM frame buffers |
+| Flash LED | GPIO 4 (active high) |
+| PSRAM | 4 MB quad, 40 MHz |
+| Flash | 4 MB chip; firmware configured for 2 MB with the `SINGLE_APP_LARGE` partition |
+| Programmer | USB-UART bridge (CP210x-style), appears as `/dev/cu.usbserial-*` on macOS |
 
-### ESP32-CAM Setup
-- **ESP32-CAM** module (AI-Thinker recommended)
-- **ESP32-CAM-MB** programmer board OR **FTDI USB-to-Serial** adapter
-- **USB Cable** (Micro-USB or USB-C depending on programmer)
-- **Battery**: 3.7V Li-ion (3000mAh recommended) OR 3x AA with 5V regulator
-- **Optional**: 2x 10kΩ resistors for battery voltage monitoring
+Other ESP32-CAM boards are supported through the board presets in
+`esp_app/main/camera_hal.c` (WROVER-KIT, ESP-EYE, M5Stack-PSRAM, custom pins).
 
-### Server
-- Computer/Raspberry Pi/NAS with Docker
-- Network storage (local folder or Samba share)
+## Development setup
 
-## 🚀 Quick Start
-
-### Step 1: Deploy Upload Server
+Toolchain: ESP-IDF v6 (installed at `~/Install/esp/esp-idf` on this machine).
 
 ```bash
-# Start server
-docker-compose up -d
-
-# Check it's running
-curl http://localhost:8080/health
-```
-
-### Step 2: Configure ESP32
-
-```bash
-# Install ESP-IDF
-git clone --recursive https://github.com/espressif/esp-idf.git
-cd esp-idf && ./install.sh && source ./export.sh
-
-# 1. Configure — set WiFi, endpoint URL, credentials
-idf.py menuconfig
-# → Camera Web Server Configuration → WiFi
-# → Camera Web Server Configuration → Cloud Upload
-# → Camera Web Server Configuration → NTP Time Synchronisation
-
-# -- Server url: "http://192.168.1.100:8080/upload"
-
-# Add extra components
-# Fetch the managed camera package
-idf.py add-dependency "espressif/esp32-camera"
-```
-
-### Step 3: Flash ESP32
-
-```bash
-# Read the esp 32 doc for setup
-# https://docs.espressif.com/projects/esp-idf/en/v4.3/esp32/get-started/index.html
-# Alias enabled: alias get_idf='. $HOME/esp/esp-idf/export.sh' 
-# Loads the right path to profile: source ~/.profile
-# Loads the dev env: get_idf
-```bash
-
-```bash
-# Grant permissions: 
-sudo usermod -a -G dialout $USER
-# Apply chamges
-newgrp dialout
-# Check port
-ls /dev/tty*
-```
-
-```bash
-# Build and flash
-cd /path/to/monthly_camera
+. ~/Install/esp/esp-idf/export.sh   # load idf.py
+cd esp_app
+idf.py menuconfig                 # set WiFi, board, frame size, test/bench mode
 idf.py build
-idf.py -p /dev/ttyUSB0 flash monitor
+idf.py -p /dev/cu.usbserial-… flash monitor
 ```
 
-### Step 4: Test
-Enable test mode for bench validation (uploads every 60 s)
-menuconfig → Camera Web Server Configuration → Test Mode → Enable test upload mode
+### WiFi and secrets
 
----
+Credentials are compiled in from `esp_app/sdkconfig` (Kconfig →
+`CONFIG_APP_WIFI_SSID` / `CONFIG_APP_WIFI_PASSWORD`). `sdkconfig` is
+git-ignored, so credentials are never committed or published.
 
+## Operating modes
 
-## 🔋 Power Consumption
+### Production (default)
+Wakes on a timer, checks whether today is inside the upload window
+(`APP_UPLOAD_WINDOW_DAYS`), captures one flash-lit frame, uploads it, then
+deep-sleeps until the next daily check.
 
-### Current Draw
+### Test upload mode
+`CONFIG_APP_TEST_UPLOAD_MODE=y` ignores the schedule and uploads every
+`APP_TEST_UPLOAD_INTERVAL_S` seconds. Development only.
 
-- **Deep Sleep:** 10-150 µA
-- **Active (WiFi + Camera):** 200-300 mA for 30-60 seconds
-- **Monthly Active Time:** ~1 minute per month
+### Bench server mode (image verification)
+`CONFIG_APP_BENCH_SERVER_MODE=y` starts an HTTP server after WiFi connects and
+never sleeps (WiFi power save and ESP-IDF power management are disabled):
 
-### Battery Life Calculator
+| Route | Returns |
+|---|---|
+| `/capture` | one flash-lit JPEG |
+| `/stream` | MJPEG stream |
+| `/status` | JSON: `camera_ready`, `frames_captured`, `server_running` |
 
-```
-Battery Life = Battery Capacity / Average Current
+The device IP is printed on the serial monitor (`Network ready — IP: …`).
 
-For 3000mAh battery:
-- Deep Sleep: ~30 days × 24h × (100µA) = 72mAh/month
-- Active: 1 minute × (250mA) = 4.2mAh/month
-- Total: ~76mAh/month
-
-Expected Life = 3000mAh / 76mAh = ~39 months (3+ years)
-```
-
-### Extending Battery Life
-
-1. Use larger battery (10,000mAh = 10+ years)
-2. Reduce photo quality (smaller uploads)
-3. Use solar panel + charge controller
-4. Reduce capture frequency (quarterly instead of monthly)
-
----
-
-## 📊 Monitoring
-
-### View Logs
+Verify a capture from the repo root (the image always replaces the previous one):
 
 ```bash
-# ESP32 (connected via USB)
-idf.py monitor
-
-# Docker server
-docker-compose logs -f
+bash scripts/capture-check.sh <device-ip> "WIFI 123"
 ```
 
-### Check Photos
+The script fetches one frame to `.agent/verify/capture.jpg` and validates it
+(JPEG, minimum size, dimensions). An agent then reads the image with its vision
+tool and confirms the expected text is legible. Dim-room tips: matte paper,
+~30–50 cm from the lens inside the flash cone, large bold text.
+
+## Upload server
 
 ```bash
-# List uploaded photos
-ls -lh photos/
-
-# View in browser
-curl http://localhost:8080/list -u admin:password
+docker-compose up -d     # serves on :13379 (maps to 8080)
+curl http://localhost:13379/health
 ```
 
-### Battery Monitoring
+Uploaded photos are stored under the mounted `/data/photos` volume.
 
-Add voltage divider circuit:
-```
-Battery+ ----[10kΩ]---- GPIO36 (ADC) ----[10kΩ]---- GND
-```
-
-Voltage reading will show in serial monitor.
-
----
-
-## 📦 Project Files Summary
+## Project layout
 
 ```
-Backend/          # Server
-├── app.py
-├── Dockerfile
-├── docker-compose.yml
-├── requirements.txt
-└── photos/                   # Uploaded photos
-
-esp_app/               # ESP32
-├── CMakeLists.txt
-├── main/
-│   ├── CMakeLists.txt
-│   ├── config.h
-│   └── main.c
-├── sdkconfig.defaults
-└── partitions.csv
+Backend/            Flask upload server (Docker)
+esp_app/
+  main/
+    app_main.c      boot orchestration: NVS → PM → camera → WiFi → NTP → upload/sleep
+    camera_hal.c    board pin maps, camera driver, flash LED
+    image_capture.c thread-safe capture with flash fill and AE warmup
+    http_server.c   /capture /stream /status route table
+    image_uploader.c HTTP(S) upload of a captured frame
+    upload_scheduler.c upload window, per-day guard, deep sleep
+    wifi_manager.c  station mode connect/retry
+    ntp_sync.c      SNTP time sync
+    app_config.h    Kconfig → app constants
+scripts/
+  capture-check.sh  bench capture verification (fixed-path image)
+docker-compose.yml  upload server deployment
 ```
 
----
+## Troubleshooting
 
-## 🎯 Production Checklist
+- **Captures return HTTP 500 / `Failed to get frame: timeout` after the first
+  request** → light sleep gated the camera clocks. Bench mode disables PM;
+  make sure you flashed the latest build.
+- **Image washed out / white** → exposure tuning regressed; expected settings
+  are ae_level 0, brightness 0, gain ceiling 2×, AE+AGC+AWB on
+  (`image_capture_tune_exposure()`).
+- **Image dim, text unreadable** → text likely outside the flash cone; re-aim
+  the target, or raise the warmup delay / one AE notch at a time.
+- **No serial port** → charge-only cable or missing bridge driver;
+  `/dev/cu.usbserial-*` must appear.
+- **WiFi never connects** → check SSID/password in `sdkconfig`.
 
-- [ ] Test mode disabled
-- [ ] WiFi credentials correct
-- [ ] Server URL correct
-- [ ] Timezone configured
-- [ ] Battery voltage monitoring working
-- [ ] Server authentication enabled
-- [ ] Photos folder backed up
-- [ ] Tested full capture-upload cycle
-- [ ] Measured battery consumption
-- [ ] Server has enough storage
+## Power consumption
 
----
-
-## 🆘 Support
-
-1. Check troubleshooting section
-2. Enable test mode and monitor serial output
-3. Test server separately
-4. Check all connections and settings
-
-## 🎉 Success!
-
-If you see photos appearing in your `photos/` folder on the last day of each month, congratulations! Your ESP32 camera is working perfectly.
+- Deep sleep: ~10–150 µA
+- Active (WiFi + camera + flash): ~200–300 mA for 30–60 s per cycle
+- With a 3000 mAh battery: roughly one month of cycles per ~76 mAh,
+  i.e. multiple years of expected life
