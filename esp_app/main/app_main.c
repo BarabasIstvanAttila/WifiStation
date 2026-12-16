@@ -21,8 +21,10 @@
  * Test mode (CONFIG_APP_TEST_UPLOAD_MODE=y)
  * ─────────────────────────────────────────
  * Steps 0–4 are identical.  Step 5 bypasses all scheduling: an upload is
- * always attempted.  mark_uploaded() is never called.  Step 7 sleeps for
- * APP_TEST_UPLOAD_INTERVAL_S seconds (default 60) instead of until tomorrow.
+ * attempted until APP_TEST_UPLOAD_MAX_COUNT uploads have succeeded, counted
+ * in RTC memory across deep sleeps.  mark_uploaded() is never called.
+ * Step 7 sleeps for APP_TEST_UPLOAD_INTERVAL_S seconds (default 60) between
+ * attempts, then 3600 s per wake once the max count is reached.
  * A WARNING is printed at every boot when test mode is active.
  */
 
@@ -41,10 +43,16 @@
 #include "esp_pm.h"
 #include "esp_wifi.h"
 #include "nvs_flash.h"
+#include "esp_attr.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
 static const char *TAG = "app_main";
+
+#ifdef CONFIG_APP_TEST_UPLOAD_MODE
+/* Survives deep sleep; resets on power cycle or re-flash. */
+static RTC_DATA_ATTR uint32_t s_test_uploads = 0;
+#endif
 
 /* ── WiFi state callback ──────────────────────────────────────────────────── */
 
@@ -168,11 +176,11 @@ void app_main(void)
 
     /* ── 1. Power management ─────────────────────────────────────────────── */
 #ifdef CONFIG_PM_ENABLE
-#ifdef CONFIG_APP_BENCH_SERVER_MODE
-    /* Bench mode: never configure PM — automatic light sleep gates the
+#if defined(CONFIG_APP_BENCH_SERVER_MODE) || defined(CONFIG_APP_TEST_UPLOAD_MODE)
+    /* Development modes: never configure PM — automatic light sleep gates the
      * camera's XCLK/I2S clock domain and the driver stops producing frames
-     * after the first idle period between HTTP requests. */
-    ESP_LOGW(TAG, "PM: disabled in bench mode (camera needs uninterrupted clocks)");
+     * during idle periods (between HTTP requests, or before capture). */
+    ESP_LOGW(TAG, "PM: disabled in development mode (camera needs uninterrupted clocks)");
 #else
     {
         esp_pm_config_t pm_cfg = {
@@ -271,12 +279,20 @@ void app_main(void)
 #ifdef CONFIG_APP_TEST_UPLOAD_MODE
         /*
          * TEST MODE: ignore the upload window and the per-day deduplication
-         * guard entirely.  Always attempt an upload.  Never call
-         * mark_uploaded() so the flag stays clear and the next wake
-         * (APP_TEST_UPLOAD_INTERVAL_S seconds away) will upload again.
+         * guard entirely.  Attempt an upload until APP_TEST_UPLOAD_MAX_COUNT
+         * uploads have succeeded (counter lives in RTC memory across deep
+         * sleeps).  Never call mark_uploaded().
          */
-        ESP_LOGW(TAG, "TEST MODE: skipping schedule check — uploading now");
-        run_daily_upload();
+        if (s_test_uploads < APP_TEST_UPLOAD_MAX_COUNT) {
+            ESP_LOGW(TAG, "TEST MODE: upload %"PRIu32"/%d — skipping schedule check",
+                     s_test_uploads + 1, APP_TEST_UPLOAD_MAX_COUNT);
+            if (run_daily_upload() == ESP_OK) {
+                s_test_uploads++;
+            }
+        } else {
+            ESP_LOGI(TAG, "TEST MODE: %"PRIu32"/%d uploads done — idling",
+                     s_test_uploads, APP_TEST_UPLOAD_MAX_COUNT);
+        }
 
 #else   /* production */
 
@@ -307,6 +323,11 @@ void app_main(void)
 
     /* ── 7. Deep sleep ───────────────────────────────────────────────────── */
 #ifdef CONFIG_APP_TEST_UPLOAD_MODE
+    if (s_test_uploads >= APP_TEST_UPLOAD_MAX_COUNT) {
+        ESP_LOGW(TAG, "TEST MODE: %"PRIu32"/%d uploads done — idling 3600 s",
+                 s_test_uploads, APP_TEST_UPLOAD_MAX_COUNT);
+        upload_scheduler_deep_sleep(3600);
+    }
     /*
      * TEST MODE: sleep for a fixed short interval then wake and upload again.
      * No scheduler config needed — just a raw second count.

@@ -403,6 +403,16 @@ menu "Camera Web Server Configuration"
                 Default is 60 (once per minute).  The device enters deep sleep
                 for this duration and then performs a full reboot/upload cycle.
 
+        config APP_TEST_UPLOAD_MAX_COUNT
+            int "Max test uploads before idling"
+            default 10
+            range 1 1000
+            depends on APP_TEST_UPLOAD_MODE
+            help
+                Number of uploads performed in test mode, counted across deep
+                sleeps in RTC memory.  When reached the device logs a summary
+                and deep-sleeps for an hour per wake without uploading.
+
         config APP_BENCH_SERVER_MODE
             bool "Enable bench server mode (serve HTTP, never sleep)"
             default n
