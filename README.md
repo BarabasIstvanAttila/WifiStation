@@ -84,6 +84,22 @@ The script fetches one frame to `.agent/verify/capture.jpg` and validates it
 tool and confirms the expected text is legible. Dim-room tips: matte paper,
 ~30–50 cm from the lens inside the flash cone, large bold text.
 
+### Deploy scripts
+
+One command configures `esp_app/sdkconfig`, builds and flashes:
+
+```bash
+bash scripts/deploy-bench.sh
+bash scripts/deploy-test.sh http://<nas-ip>:13379 [username] [password]
+```
+
+`deploy-bench.sh` enables the bench server mode above. `deploy-test.sh` enables
+test upload mode against the Docker server: one capture + POST every 60 s, for
+10 successful uploads (counted in RTC memory across deep sleeps), then the
+device idles with 1-hour sleeps. Each script forces the other mode off; the
+serial port is auto-detected (override with `PORT=/dev/cu.usbserial-…`).
+Credentials written by `deploy-test.sh` land in the git-ignored `sdkconfig`.
+
 ## Upload server
 
 ```bash
