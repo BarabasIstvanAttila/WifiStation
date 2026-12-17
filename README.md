@@ -91,14 +91,17 @@ One command configures `esp_app/sdkconfig`, builds and flashes:
 ```bash
 bash scripts/deploy-bench.sh
 bash scripts/deploy-test.sh http://<nas-ip>:13379 [username] [password]
+bash scripts/deploy-prod.sh
 ```
 
 `deploy-bench.sh` enables the bench server mode above. `deploy-test.sh` enables
 test upload mode against the Docker server: one capture + POST every 60 s, for
 10 successful uploads (counted in RTC memory across deep sleeps), then the
-device idles with 1-hour sleeps. Each script forces the other mode off; the
-serial port is auto-detected (override with `PORT=/dev/cu.usbserial-…`).
-Credentials written by `deploy-test.sh` land in the git-ignored `sdkconfig`.
+device idles with 1-hour sleeps. `deploy-prod.sh` flashes production mode
+(bench and test off; warns if the upload endpoint is still the template
+placeholder). Each script forces the other two modes off; the serial port is
+auto-detected (override with `PORT=/dev/cu.usbserial-…`). Credentials written
+by the scripts land in the git-ignored `sdkconfig`.
 
 ## Upload server
 
