@@ -86,22 +86,86 @@ tool and confirms the expected text is legible. Dim-room tips: matte paper,
 
 ### Deploy scripts
 
-One command configures `esp_app/sdkconfig`, builds and flashes:
+Each script rewrites `esp_app/sdkconfig`, builds and flashes in one command.
+They are mutually exclusive: every script forces the other modes off.
 
-```bash
-bash scripts/deploy-bench.sh
-bash scripts/deploy-test.sh http://<nas-ip>:13379 [username] [password]
-bash scripts/deploy-prod.sh
+| Script | Command | Deploys |
+|---|---|---|
+| `deploy-bench.sh` | `bash scripts/deploy-bench.sh` | **Bench server mode** — device stays awake and serves `/capture`, `/stream`, `/status` on port 80 for image verification |
+| `deploy-test.sh` | `bash scripts/deploy-test.sh http://<nas-ip>:13379 [user] [pass]` | **Test upload mode** against the Docker server — capture + POST every 60 s, 10 successful uploads (RTC counter), then 1-hour idle sleeps |
+| `deploy-prod.sh` | `bash scripts/deploy-prod.sh` | **Production mode** — daily wake, upload only in the last `APP_UPLOAD_WINDOW_DAYS` days of the month, then deep sleep; warns if the upload endpoint/SSID are placeholders |
+
+The serial port is auto-detected (`/dev/cu.usbserial-*`); override with
+`PORT=/dev/cu.usbserial-…`. Credentials written by the scripts stay in the
+git-ignored `sdkconfig`.
+
+## Board status
+
+Current flashed state: **bench server mode**, WiFi configured, reachable at the
+DHCP address printed on the serial monitor. Next steps:
+
+1. **Connect** the board over USB (`/dev/cu.usbserial-*`) and open the monitor:
+   `cd esp_app && idf.py -p /dev/cu.usbserial-8340 monitor`
+2. **Verify the image**: `bash scripts/capture-check.sh <device-ip> "WIFI 123"`
+   and check that the text is legible.
+3. **Configure the real upload endpoint** in `esp_app/sdkconfig` (it is still the
+   `your-bucket.s3.amazonaws.com` template) or via `idf.py menuconfig`.
+4. **Test uploads to the NAS**: start the Docker server there, then
+   `bash scripts/deploy-test.sh http://<nas-ip>:13379 admin <password>` and watch
+   `TEST MODE: upload N/10` in the monitor.
+5. **Ship production**: `bash scripts/deploy-prod.sh`.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph host["Mac (development)"]
+        deploy["scripts/deploy-*.sh<br/>bench · test · prod"]
+        check["scripts/capture-check.sh"]
+        img[".agent/verify/capture.jpg<br/>(overwritten each run)"]
+        check --> img
+    end
+
+    subgraph esp["ESP32-CAM (ESP32-D0WDQ6 + OV2640)"]
+        main["app_main<br/>boot orchestration"]
+        hal["camera_hal<br/>pin map · flash LED"]
+        cap["image_capture<br/>flash fill + AE warmup"]
+        http["http_server<br/>/capture /stream /status"]
+        up["image_uploader<br/>HTTP POST/PUT"]
+        sched["upload_scheduler<br/>window · RTC guard · deep sleep"]
+        wifi["wifi_manager"]
+        ntp["ntp_sync"]
+        main --> hal
+        hal --> cap
+        main --> wifi
+        main --> ntp
+        main --> sched
+        main --> up
+        up --> cap
+        http --> cap
+    end
+
+    subgraph net["LAN"]
+        router["WiFi router"]
+    end
+
+    subgraph nas["Upload server (Docker)"]
+        flask["Backend/app.py<br/>/upload /health /list"]
+        photos["/data/photos"]
+        flask --> photos
+    end
+
+    deploy --"USB flash<br/>/dev/cu.usbserial-*"--> esp
+    check --"GET /capture<br/>(bench mode)"--> http
+    esp --"WiFi"--> router
+    router --> flask
 ```
 
-`deploy-bench.sh` enables the bench server mode above. `deploy-test.sh` enables
-test upload mode against the Docker server: one capture + POST every 60 s, for
-10 successful uploads (counted in RTC memory across deep sleeps), then the
-device idles with 1-hour sleeps. `deploy-prod.sh` flashes production mode
-(bench and test off; warns if the upload endpoint is still the template
-placeholder). Each script forces the other two modes off; the serial port is
-auto-detected (override with `PORT=/dev/cu.usbserial-…`). Credentials written
-by the scripts land in the git-ignored `sdkconfig`.
+| Mode | Flow | Power |
+|---|---|---|
+| Bench | `http_server` → `image_capture` → JPEG over HTTP | never sleeps |
+| Test | `image_capture` → `image_uploader` → Docker server, 10× | 60 s deep sleeps |
+| Production | `upload_scheduler` gate → capture → upload → deep sleep | daily wake |
 
 ## Upload server
 
@@ -129,6 +193,10 @@ esp_app/
     app_config.h    Kconfig → app constants
 scripts/
   capture-check.sh  bench capture verification (fixed-path image)
+  deploy-lib.sh      shared helpers (sdkconfig edit, port detect, build+flash)
+  deploy-bench.sh    flash bench server mode
+  deploy-test.sh     flash test upload mode (NAS, 60 s × 10)
+  deploy-prod.sh     flash production mode
 docker-compose.yml  upload server deployment
 ```
 
